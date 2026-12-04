@@ -11,6 +11,7 @@ import {
   MAX_EMAIL, MAX_INVITADOS, MAX_MENSAJE, MAX_NOMBRE,
   NOMBRE_REGEX, WHATSAPP_REGEX, normalizarWhatsapp,
 } from "@/lib/contacto-validacion";
+import { after } from "next/server";
 
 export type ContactState = { success?: boolean; error?: string } | null;
 
@@ -217,7 +218,7 @@ export async function submitContactForm(
   console.log("[round-robin] seleccionado:", asesorName);
 
   // Construir mensaje WA antes del insert — disponible tanto en éxito como en fallback
-  const waMsg = buildLeadMessage({ name, whatsapp, email: email || null, subject, event_date, guest_count, message, asesorName });
+  const waMsg = buildLeadMessage({ name, whatsapp, email: email || null, subject, event_date, guest_count, message });
 
   // Guardar en base de datos
   try {
@@ -249,18 +250,21 @@ export async function submitContactForm(
     }
   } catch {
     // Supabase no disponible — intentar notificación CallMeBot y guiar al usuario a WhatsApp
-    void sendWhatsAppNotification(waMsg);
+    after(() => sendWhatsAppNotification(waMsg));
     return {
       error:
         `En este momento no podemos registrar tu mensaje. Por favor, escríbenos directamente al WhatsApp ${WHATSAPP.display}`,
     };
   }
 
-  // Notificaciones CallMeBot — fire and forget
-  void sendWhatsAppNotification(waMsg);
-  if (assignedAsesor?.phone && assignedAsesor?.callmebot_api_key) {
-    void sendWhatsAppToPhone(assignedAsesor.phone, assignedAsesor.callmebot_api_key, waMsg);
-  }
+  // Notificaciones CallMeBot: after() responde al usuario de inmediato y
+  // garantiza que el envío termine (con `void` Vercel podía cortarlo).
+  const asesorPhone = assignedAsesor?.phone;
+  const asesorKey = assignedAsesor?.callmebot_api_key;
+  after(async () => {
+    await sendWhatsAppNotification(waMsg);
+    if (asesorPhone && asesorKey) await sendWhatsAppToPhone(asesorPhone, asesorKey, waMsg);
+  });
 
   return { success: true };
 }
