@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendWhatsAppNotification, sendWhatsAppToPhone, buildLeadMessage } from "@/lib/callmebot";
+import { after } from "next/server";
 
 export async function reassignLead(
   leadId: string,
@@ -63,18 +64,16 @@ export async function resendLeadNotification(
 
   if (!lead) return { error: "Lead no encontrado" };
 
-  let asesorName = "el equipo";
   let asesorPhone: string | null = null;
   let asesorApiKey: string | null = null;
 
   if (lead.assigned_asesor_id) {
     const { data: asesor } = await admin
       .from("profiles")
-      .select("full_name, phone, callmebot_api_key")
+      .select("phone, callmebot_api_key")
       .eq("id", lead.assigned_asesor_id)
       .single();
     if (asesor) {
-      asesorName = asesor.full_name ?? "el equipo";
       asesorPhone = asesor.phone ?? null;
       asesorApiKey = asesor.callmebot_api_key ?? null;
     }
@@ -88,14 +87,13 @@ export async function resendLeadNotification(
     event_date: lead.event_date ?? null,
     guest_count: lead.guest_count ?? null,
     message: lead.message,
-    asesorName,
     isResend: true,
   });
 
-  void sendWhatsAppNotification(msg);
-  if (asesorPhone && asesorApiKey) {
-    void sendWhatsAppToPhone(asesorPhone, asesorApiKey, msg);
-  }
+  after(async () => {
+    await sendWhatsAppNotification(msg);
+    if (asesorPhone && asesorApiKey) await sendWhatsAppToPhone(asesorPhone, asesorApiKey, msg);
+  });
 
   return { error: null };
 }

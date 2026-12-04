@@ -1,6 +1,26 @@
 import { BRAND } from "@/config/brand";
-// CallMeBot WhatsApp notification utility — fire and forget.
-// Nunca bloquea al usuario. Todas las funciones son void.
+// Avisos internos por WhatsApp vía CallMeBot.
+// Llamar dentro de after() (next/server) para no bloquear al usuario y
+// garantizar que el envío termine en Vercel.
+
+/** "2027-03-20" → "sábado, 20 de marzo de 2027" (sin desfase de zona horaria). */
+export function formatEventDate(value: string | null): string | null {
+  if (!value) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!m) return value;
+  const date = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return new Intl.DateTimeFormat("es-CO", {
+    weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC",
+  }).format(date);
+}
+
+/** Enlace wa.me al WhatsApp del cliente (celular colombiano con o sin 57). */
+export function clientWaLink(whatsapp: string): string | null {
+  const digits = whatsapp.replace(/\D/g, "");
+  if (/^3\d{9}$/.test(digits)) return `https://wa.me/57${digits}`;
+  if (/^57 ?3\d{9}$/.test(digits)) return `https://wa.me/${digits}`;
+  return digits.length >= 10 ? `https://wa.me/${digits}` : null;
+}
 
 export function buildLeadMessage(params: {
   name: string;
@@ -10,22 +30,20 @@ export function buildLeadMessage(params: {
   event_date: string | null;
   guest_count: string | null;
   message: string;
-  asesorName: string;
   isResend?: boolean;
 }): string {
+  const link = clientWaLink(params.whatsapp);
   return [
-    "*Jardín El Encanto te informa:*",
+    `*${BRAND.name} te informa:*`,
     params.isResend ? "📩 *Reenvío de contacto*" : "📩 *Nuevo contacto*",
     `👤 Nombre: ${params.name}`,
     `📱 WhatsApp: ${params.whatsapp}`,
+    ...(link ? [`💬 Escribirle: ${link}`] : []),
     `📧 Email: ${params.email || "No proporcionó"}`,
     `🎉 Tipo de evento: ${params.subject || "No especificado"}`,
-    `📅 Fecha estimada: ${params.event_date || "No especificada"}`,
+    `📅 Fecha estimada: ${formatEventDate(params.event_date) || "No especificada"}`,
     `👥 Invitados: ${params.guest_count || "No especificado"}`,
-    `💬 Mensaje: ${params.message}`,
-    `🤝 Asignado a: ${params.asesorName}`,
-    "",
-    `ℹ️ Al continuar esta conversación aceptas nuestra Política de Tratamiento de Datos: ${BRAND.url}/politica-de-privacidad`,
+    `📝 Mensaje: ${params.message}`,
   ].join("\n");
 }
 
@@ -34,14 +52,19 @@ async function callMeBot(phone: string, apiKey: string, message: string, label: 
   url.searchParams.set("phone", phone);
   url.searchParams.set("text", message);
   url.searchParams.set("apikey", apiKey);
-  const maskedUrl = url.toString().replace(/apikey=[^&]+/, `apikey=${apiKey.slice(0, 4)}***`);
-  console.log(`[callmebot] ${label} → ${maskedUrl}`);
+  // No se registra la URL: lleva el texto del mensaje (datos del cliente).
+  const who = `${label} ${phone.slice(0, 4)}***${phone.slice(-3)}`;
   try {
     const res = await fetch(url.toString());
-    const body = await res.text();
-    console.log(`[callmebot] ${label} status:`, res.status, "| body:", body.slice(0, 300));
+    // CallMeBot responde 200 incluso con la API key inválida: el resultado va en el texto.
+    const body = (await res.text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (res.ok && /queued|sent/i.test(body)) {
+      console.log(`[callmebot] ${who} → enviado`);
+    } else {
+      console.log(`[callmebot] ${who} → NO enviado (HTTP ${res.status}): ${body.slice(0, 160)}`);
+    }
   } catch (err) {
-    console.log(`[callmebot] ${label} error:`, err instanceof Error ? err.message : err);
+    console.log(`[callmebot] ${who} → fallo de red:`, err instanceof Error ? err.message : err);
   }
 }
 
